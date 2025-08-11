@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>TuBingo</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <style>
+    body { margin:0; padding:0; font-family:Arial,sans-serif;
+      display:flex;justify-content:center;align-items:flex-start;
+      min-height:100vh;
+      background:url('fondo.jpg') no-repeat center center fixed;
+      background-size:cover;
+    }
+    .container { background:rgba(255,255,255,0.95); padding:20px;
+      max-width:1200px; width:100%; border-radius:8px;
+      box-shadow:0 0 15px rgba(0,0,0,0.3); text-align:center;
+    }
+    input, button, label { margin:5px; }
+    button { padding:8px 15px; border:none; border-radius:4px;
+      background:#007BFF; color:#fff; cursor:pointer;
+    }
+    button:disabled { background:#888; cursor:not-allowed; }
+    .celdaDisponible { display:inline-block; width:40px;
+      height:40px; margin:2px; border:1px solid #000;
+      line-height:40px; text-align:center; cursor:pointer;
+      background:#fff;
+    }
+    .reservado { background:#ccc; }
+    .carton { display:inline-block; border:2px solid #000;
+      margin:10px; padding:5px; background:#fff;
+    }
+    table { border-collapse:collapse; margin:0 auto; }
+    td, th { border:1px solid #333; width:40px; height:40px;
+      text-align:center; }
+    .free { background:#ddd; }
+    .marcado { background:#8ef; }
+    .numeroBola { display:inline-block; width:35px; height:35px;
+      margin:2px; line-height:35px; border-radius:50%;
+      font-weight:bold; border:1px solid #333;
+      background:yellow;
+    }
+    .ultimo { background:green!important; color:#fff; }
+    .seleccionada { background:#aaf !important; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>TuBingo</h1>
+
+    <label>Manos: <input type="number" id="totalManos" value="1" min="1"></label>
+    <button onclick="configurarManos()">Configurar</button>
+    <span id="infoMano"></span><br>
+
+    <h2>Voz</h2>
+    Velocidad: <input type="range" id="vozVelocidad" min="0.5" max="2" step="0.1" value="1">
+    Volumen: <input type="range" id="vozVolumen" min="0" max="1" step="0.1" value="1">
+
+    <h2>Modalidad Especial</h2>
+    <button onclick="activarModalidadEspecial()" id="btnDefinirForma">Definir Forma Ganadora</button>
+    <button onclick="guardarFormaEspecial()" id="btnGuardarForma" disabled>Guardar Forma</button>
+    <div id="contenedorForma" style="display:none; margin-top:10px;"></div>
+
+    <h2>Reservar Cartones</h2>
+    Nombre: <input type="text" id="nombre">
+    Tel: <input type="text" id="telefono">
+    <div id="cartonesDisponibles"></div>
+    <button onclick="reservarCartones()">Reservar</button>
+    <button onclick="generarPDF()">Descargar mis cartones PDF</button>
+
+    <h2>Cartones</h2><div id="cartones"></div>
+
+    <h2>Bolas Jugadas (<span id="contadorBolas">0</span>)</h2><div id="bolas"></div>
+
+    <button id="btnIniciar" onclick="iniciar()" disabled>Iniciar</button>
+    <button onclick="parar()">Parar</button>
+    <button onclick="reiniciarPartida()">Reiniciar Partida</button>
+    <button onclick="siguientePartida()">Siguiente Partida</button>
+  </div>
+
+  <script>
+    const { jsPDF } = window.jspdf;
+    let cartones = [], bolasJugadas = [];
+    let automatico = false, totalManos = 1, manoActual = 1, yaLinea = false;
+    let intervalRef = null;
+    let formaPersonalizada = [];
+	let formaBloqueada = false;
+
+    function configurarManos(){
+      totalManos = +document.getElementById('totalManos').value;
+      manoActual=1; document.getElementById('infoMano').innerText=`Partida ${manoActual} de ${totalManos}`;
+      reiniciarPartida();
+    }
+
+    function generarCartonesDisponibles(){
+      const c = document.getElementById('cartonesDisponibles');
+      c.innerHTML='';
+      for(let i=1;i<=30;i++){
+        let d = document.createElement('div');
+        d.className='celdaDisponible';
+        d.innerText=i;
+        d.onclick=()=>d.classList.toggle('reservado');
+        c.appendChild(d);
+      }
+    }
+    generarCartonesDisponibles();
+
+    function reservarCartones(){
+      const nombre=document.getElementById('nombre').value.trim();
+      const tel=document.getElementById('telefono').value.trim();
+      if(!nombre||!tel){alert('Ingresa nombre y teléfono');return;}
+      document.querySelectorAll('.celdaDisponible.reservado').forEach(d=>{
+        const num=+d.innerText;
+        cartones.push({nombre,tel,numero:num,numeros:generarCarton()});
+        d.remove();
+      });
+      mostrar();
+      document.getElementById('btnIniciar').disabled = !(cartones.length>0 && totalManos>0);
+    }
+
+    function generarCarton(){
+      const cols=[]; const rangos=[[1,15],[16,30],[31,45],[46,60],[61,75]];
+      rangos.forEach(r=>{
+        let arr=[];
+        while(arr.length<5){
+          let n=Math.floor(Math.random()*(r[1]-r[0]+1))+r[0];
+          if(!arr.includes(n))arr.push(n);
+        }
+        cols.push(arr);
+      });
+      cols[2][2]='FREE'; return cols;
+    }
+
+    function mostrar(){
+      const c=document.getElementById('cartones'); c.innerHTML='';
+      cartones.forEach(j=>{
+        let d=document.createElement('div'); d.className='carton';
+        let t=document.createElement('table');
+        let h=document.createElement('tr');
+        ['B','I','N','G','O'].forEach(l=>{let th=document.createElement('th'); th.innerText=l; h.appendChild(th)});
+        t.appendChild(h);
+        for(let r=0;r<5;r++){
+          let tr=document.createElement('tr');
+          for(let cc=0;cc<5;cc++){
+            let td=document.createElement('td');
+            let val=j.numeros[cc][r];
+            if(val==='FREE'){td.innerText='FREE'; td.classList.add('free','marcado');}
+            else if(typeof val==='object'){td.innerText=val.valor; if(val.marcado)td.classList.add('marcado');}
+            else td.innerText=val;
+            tr.appendChild(td);
+          }
+          t.appendChild(tr);
+        }
+        d.appendChild(document.createTextNode(`Cartón ${j.numero}: ${j.nombre}`));
+        d.appendChild(t); c.appendChild(d);
+      });
+    }
+
+    function iniciar(){
+      if(!(cartones.length>0 && totalManos>0)){alert('Configura mano y vende al menos un cartón');return;}
+      if(automatico)return;
+      automatico=true;
+      cantar();
+    }
+
+    function parar(){automatico=false; clearTimeout(intervalRef);}
+
+    function reiniciarPartida(){
+      bolasJugadas=[]; yaLinea=false;
+      document.getElementById('bolas').innerHTML='';
+      document.getElementById('contadorBolas').innerText='0';
+      mostrar(); parar();
+    }
+
+   function siguientePartida(){
+  if(manoActual < totalManos){
+    manoActual++;
+    document.getElementById('infoMano').innerText = `Partida ${manoActual} de ${totalManos}`;
+
+    // Restaurar números originales sin marcas
+    cartones = cartones.map(c => ({
+      ...c,
+      numeros: generarCarton()
+    }));
+
+    reiniciarPartida();
+  } else {
+    alert('No quedan manos');
+  }
+}
+
+    function cantar() {
+  if (!automatico) return;
+  if (bolasJugadas.length >= 75) { parar(); return; }
+
+  let bola;
+  do {
+    bola = Math.floor(Math.random() * 75) + 1;
+  } while (bolasJugadas.includes(bola));
+  bolasJugadas.push(bola);
+
+  document.getElementById('contadorBolas').innerText = bolasJugadas.length;
+
+  const letra = bola <= 15 ? 'B' : bola <= 30 ? 'I' : bola <= 45 ? 'N' : bola <= 60 ? 'G' : 'O';
+  const bv = document.getElementById('bolas');
+  Array.from(bv.children).forEach(x => x.classList.remove('ultimo'));
+  let span = document.createElement('span');
+  span.className = 'numeroBola ultimo';
+  span.innerText = `${letra}${bola}`;
+  bv.appendChild(span);
+
+  // Anuncia la bola y luego valida
+  hablar(`${letra} ${bola}`, () => {
+    let res = validar(bola);
+    let delay = (res === 'LINEA' || res === 'LLENO') ? 10000 : 3000;
+    intervalRef = setTimeout(cantar, delay);
+  });
+}
+
+    function validar(bola){
+      let resultado='NINGUNO';
+      cartones.forEach(j=>{
+        for(let c=0;c<5;c++)for(let r=0;r<5;r++){
+          let val=j.numeros[c][r];
+          if(val!=='FREE' && val===bola) j.numeros[c][r]={valor:val,marcado:true};
+        }
+
+        if(manoActual === 1){
+          const coincide = formaPersonalizada.length > 0 && formaPersonalizada.every(celda => {
+            const [r, c] = celda.split('-').map(Number);
+            const val = j.numeros[c][r];
+            return val === 'FREE' || (val && val.marcado);
+          });
+
+          if(coincide){
+            alert(`¡BINGO ESPECIAL! Cartón ${j.numero} - ${j.nombre}`);
+            hablar(`Bingo especial ${j.nombre}`);
+            resultado = 'LLENO';
+            parar();
+          }
+        } else {
+          if(!yaLinea){
+            for(let i=0;i<5;i++){
+              let fila=true,col=true;
+              for(let j2=0;j2<5;j2++){
+                let a=j.numeros[j2][i];
+                if(a!=='FREE' && !a.marcado)fila=false;
+                let b=j.numeros[i][j2];
+                if(b!=='FREE' && !b.marcado)col=false;
+              }
+              if(fila||col){
+                alert(`¡LÍNEA! Cartón ${j.numero} - ${j.nombre}`);
+                hablar(`Línea ${j.nombre}`);
+                yaLinea=true;
+                resultado='LINEA';
+              }
+            }
+          }
+          let count=0;
+          for(let c=0;c<5;c++)for(let r=0;r<5;r++){
+            let x=j.numeros[c][r];
+            if(x==='FREE'||(x.marcado))count++;
+          }
+          if(count===25 && yaLinea){
+            alert(`¡BINGO! Cartón ${j.numero} - ${j.nombre}`);
+            hablar(`Bingo ${j.nombre}`);
+            resultado='LLENO';
+            parar();
+          }
+        }
+      });
+      mostrar();
+      return resultado;
+    }
+
+    function hablar(text){
+      let m=new SpeechSynthesisUtterance(text);
+      m.lang='es-MX';
+      m.rate=document.getElementById('vozVelocidad').value;
+      m.volume = document.getElementById('vozVolumen').value;
+      speechSynthesis.speak(m);
+    }
+
+    async function generarPDF(){
+      const grupos = cartones.reduce((acc, c) => {
+        const key = c.nombre + '_' + c.tel;
+        (acc[key] = acc[key]||[]).push(c);
+        return acc;
+      }, {});
+      for(let key in grupos){
+        const docs = grupos[key];
+        const doc = new jsPDF({unit:'pt', format:'a4'});
+        for(let i=0;i<docs.length;i++){
+          const el = document.createElement('div');
+          el.style.padding='20px';
+          el.innerHTML = `<h2>Cartón ${docs[i].numero} - ${docs[i].nombre}</h2>` + document.querySelectorAll('.carton')[i].innerHTML;
+          document.body.appendChild(el);
+          const canvas = await html2canvas(el);
+          const img=canvas.toDataURL('image/png');
+          doc.addImage(img,'PNG',20,20,550,0);
+          if(i<docs.length-1) doc.addPage();
+          el.remove();
+        }
+        doc.save(`Cartones_${docs[0].nombre}_${docs[0].tel}.pdf`);
+      }
+    }
+
+    function activarModalidadEspecial(){
+  if (formaBloqueada) {
+    alert("La forma ya fue guardada y no se puede modificar.");
+    return;
+  }
+
+  const contenedor = document.getElementById('contenedorForma');
+  contenedor.style.display = 'block';
+  contenedor.innerHTML = '<h3>Selecciona la forma ganadora (haz clic en las celdas):</h3>';
+  formaPersonalizada = [];
+
+  const tabla = document.createElement('table');
+  for (let r = 0; r < 5; r++) {
+    const tr = document.createElement('tr');
+    for (let c = 0; c < 5; c++) {
+      const td = document.createElement('td');
+      td.style.width = '40px';
+      td.style.height = '40px';
+      td.style.border = '1px solid black';
+      td.style.cursor = 'pointer';
+      td.dataset.r = r;
+      td.dataset.c = c;
+      td.onclick = function() {
+        if (formaBloqueada) return;
+        this.classList.toggle('seleccionada');
+        const key = `${this.dataset.r}-${this.dataset.c}`;
+        if (formaPersonalizada.includes(key)) {
+          formaPersonalizada = formaPersonalizada.filter(k => k !== key);
+        } else {
+          formaPersonalizada.push(key);
+        }
+      };
+      tr.appendChild(td);
+    }
+    tabla.appendChild(tr);
+  }
+  contenedor.appendChild(tabla);
+  document.getElementById('btnGuardarForma').disabled = false;
+}
+
+// Nueva función para guardar la forma
+function guardarFormaEspecial() {
+  if (formaPersonalizada.length === 0) {
+    alert("Selecciona al menos una casilla para la forma ganadora.");
+    return;
+  }
+  formaBloqueada = true;
+  document.getElementById('btnGuardarForma').disabled = true;
+  document.getElementById('btnDefinirForma').disabled = true;
+
+  // Desactivar la edición
+  document.querySelectorAll('#contenedorForma td').forEach(td => {
+    td.onclick = null;
+  });
+
+  alert("Forma ganadora guardada correctamente.");
+}
+  </script>
+</body>
+</html>
